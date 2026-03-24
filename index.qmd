@@ -1,0 +1,1219 @@
+---
+title: "Garantie Autonomie - estimation des besoins"
+author: "Pierre Smith"
+format:
+  html:
+    self-contained: true
+    code-fold: true
+    code-summary: "Afficher/masquer le code"
+    toc: true
+    toc-location: left
+    toc-depth: 4
+editor: visual
+---
+
+**Question soulevée:** Comment la perte d’autonomie est distribuée dans la population wallonne et quels sont les besoins associés en soins et accompagnement (et éventuellement comment vont évoluer ces facteurs dans les prochaines années) ? 
+
+Pour une « **première approche macro** », proposition de mobiliser trois sources de données :  
+
+**Etape 1:** Données enquête ISADF pour estimer la prévalence et distribution populationnelle des limitations/autonomie
+
+**Etape 2 :** Données du BelRAI pour associer à chaque profil de limitation un niveau moyen de besoins en soins et en accompagnement 
+
+**Etape 3:** Puis on projette cela sur la structure de population actuelle (et éventuellement future.) via données Statbel 
+
+***Ici: étape 1 sur les données ISADF !***
+
+## Création des niveaux de limitation dans les données ISADF
+
+L'enjeux de la méthode proposée est de créer des **niveaux de limitation aussi comparables que possible entre le BelRAI et l’ISADF**, je ne chercherais pas à reproduire directement les scores BelRAI très fins. Je construirais plutôt un indicateur harmonisé de limitation fonctionnelle mais fondé sur des dimensions comparables dans les deux sources de données.
+
+Je propose de créer un indicateur de **"limitation fonctionnelle durable dans la vie quotidienne"**, combinant des questions de type GALI et échelle ADL
+
+### Identifier les variables pertinentes
+
+Identification des variables ISADF que je propose de répartir en deux blocs:
+
+**BLOC 1: Indicateurs généraux de limitation**
+
+-   Q78: souffrez-vous d'une maladie / incapacité / handicap de long terme ? (Oui/Non)
+
+-   Q80: depuis au moins 6 mois, vous sentez-vous limité dans vos AVQ en lien avec un problème de santé ? (Oui fortement / oui modérément / Non)
+
+**BLOC 2: Indicateurs spécifiques de limitations fonctionnelles**
+
+-   Q84: avez-vous des problème de vue, même avec lunettes ? (Pas du tout / Un peu / Beaucoup / Totalement)
+
+-   Q85: avez-vous des difficulté à entrendre, même avec prothèse ? (Pas du tout / Un peu / Beaucoup / Totalement)
+
+-   Q86: avez-vous des difficultés à marcher ou à monter les escaliers sans aide ? (Pas du tout / Un peu / Beaucoup / Totalement)
+
+-   Q87: avez-vous des diffucltés à vous laver ou à vous habiller sans aide ? (Pas du tout / Un peu / Beaucoup / Totalement)
+
+-   Q88: avez-vous des difficultés à vous rappeler de certaines choses ou à vous concentrer ? (Pas du tout / Un peu / Beaucoup / Totalement)
+
+-   Q89: avez-vous des difficultés à communiquer dans votre langue, à comprendre les autres ou à vous faire comprendre ? (Pas du tout / Un peu / Beaucoup / Totalement)
+
+## Les données ISADF...
+
+```{r}
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+library(readxl)
+
+
+file <- read_excel("//nas03/Coffrefort/117 PSM ISADF/Garantie_Autonomie/DATA_ISADF.xlsx")
+
+```
+
+### Sélection + recodage des variables ISADF
+
+```{r}
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+library(dplyr)
+library(haven)
+library(stringr)
+
+
+# 1. Sélection des variables utiles
+
+data <- file %>%
+  select(
+    pseudo_id, CD_REFNIS, 
+    MODE,
+    cat_age,
+    Sex,
+    Q3,
+    Q78, Q79, Q80, Q81,
+    Q84, Q85, Q86, Q87, Q88, Q89,
+    cluster_51,
+    SamplingWeight,
+    new_weights_after_calibration
+  ) %>%
+  mutate(
+    # Nettoyage léger des chaînes de caractères
+    across(where(is.character), str_squish)
+  )
+
+
+# 2. Recodage des variables socio-démo
+
+
+data <- data %>%
+  mutate(
+    # Age
+    age_cat = factor(
+      cat_age,
+      levels = c("18-24", "25-44", "45-64", "65-90"),
+      labels = c("18-24", "25-44", "45-64", "65-90"),
+      exclude = NULL
+    ),
+    
+    # Sexe
+    sex = factor(
+      Sex,
+      levels = c(1, 2),
+      labels = c("h", "f"),
+      exclude = NULL
+    ),
+    
+    # Situation de vie
+    situation_vie = factor(
+      Q3,
+      levels = c(
+        "Je suis en couple avec enfant(s)",
+        "Je suis en couple sans enfant",
+        "Je suis seul·e",
+        "Je suis seul·e avec enfant(s)",
+        "Je suis avec des parents",
+        "Je suis avec des amis ou connaissances (colocation, kot)",
+        "Autre"
+      ),
+      labels = c("couple avec enfant", "Couple sans enfant", "Seul.e", "Seul.e avec enfant", "avec parents", "avec amis", "autre"),
+      exclude = NULL
+    )
+  )
+
+
+
+# 3. Recodage des variables de santé
+
+data <- data %>%
+  mutate(
+    # Q78 : présence d'une maladie/incapacité/handicap de long terme
+    Q78_bin = case_when(
+      Q78 == "Oui" ~ 1,
+      Q78 == "Non" ~ 0,
+      TRUE ~ NA_real_
+    ),
+    
+    # Q80 : limitation dans les activités quotidiennes en lien avec un problème de santé
+    Q80_ord = case_when(
+      Q80 == "Non" ~ 0,
+      Q80 == "Oui modérément" ~ 1,
+      Q80 == "Oui fortement" ~ 2,
+      TRUE ~ NA_real_
+    ),
+    
+    # Q81 : ancienneté de la limitation
+    Q81_ord = case_when(
+      Q81 == "Entre 6 mois et 2 ans" ~ 1,
+      Q81 == "Entre 2 ans et 5 ans" ~ 2,
+      Q81 == "Entre 5 ans et 10 ans" ~ 3,
+      Q81 == "Plus de 10 ans" ~ 4,
+      TRUE ~ NA_real_
+    ),
+    
+    # Q84 à Q89 : difficultés fonctionnelles
+    # 0 = pas du tout, 1 = un peu, 2 = beaucoup, 3 = totalement
+    Q84_n = case_when(
+      Q84 == "Pas du tout" ~ 0,
+      Q84 == "Un peu" ~ 1,
+      Q84 == "Beaucoup" ~ 2,
+      Q84 == "Totalement" ~ 3,
+      TRUE ~ NA_real_
+    ),
+    
+    Q85_n = case_when(
+      Q85 == "Pas du tout" ~ 0,
+      Q85 == "Un peu" ~ 1,
+      Q85 == "Beaucoup" ~ 2,
+      Q85 == "Totalement" ~ 3,
+      TRUE ~ NA_real_
+    ),
+    
+    Q86_n = case_when(
+      Q86 == "Pas du tout" ~ 0,
+      Q86 == "Un peu" ~ 1,
+      Q86 == "Beaucoup" ~ 2,
+      Q86 == "Totalement" ~ 3,
+      TRUE ~ NA_real_
+    ),
+    
+    Q87_n = case_when(
+      Q87 == "Pas du tout" ~ 0,
+      Q87 == "Un peu" ~ 1,
+      Q87 == "Beaucoup" ~ 2,
+      Q87 == "Totalement" ~ 3,
+      TRUE ~ NA_real_
+    ),
+    
+    Q88_n = case_when(
+      Q88 == "Pas du tout" ~ 0,
+      Q88 == "Un peu" ~ 1,
+      Q88 == "Beaucoup" ~ 2,
+      Q88 == "Totalement" ~ 3,
+      TRUE ~ NA_real_
+    ),
+    
+    Q89_n = case_when(
+      Q89 == "Pas du tout" ~ 0,
+      Q89 == "Un peu" ~ 1,
+      Q89 == "Beaucoup" ~ 2,
+      Q89 == "Totalement" ~ 3,
+      TRUE ~ NA_real_
+    )
+  )
+
+# recodage des NA de Q80 (à vérifier avec les filtres du questionnaire)
+
+data <- data %>%
+  mutate(
+    Q80_ord = case_when(
+      Q80 == "Non" ~ 0,
+      Q80 == "Oui modérément" ~ 1,
+      Q80 == "Oui fortement" ~ 2,
+      
+      # je suis prudent donc seulement si Q78 = Non ET Q80 manquant
+      is.na(Q80) & Q78_bin == 0 ~ 0,
+      
+      TRUE ~ NA_real_
+    )
+  )
+
+
+
+```
+
+### Construction des variables intermédiaires 1 et 2
+
+**Variable intermédiaire 1 : limitation durable globale**
+
+Cette variable vise à repérer l'existence d'une limitation durable en combinant :
+
+-   Q78 : présence d'un problème de santé/incapacité de long terme
+
+-   Q80 : sentiment d'être limité dans les activités quotidiennes
+
+Je donne plus de poids à Q80, car cette question est plus proche du fonctionnement concret dans la vie quotidienne.
+
+-   Niveau 0 = pas de limitation durable (Q78 = Non et Q80 = Non)
+
+-   Niveau 1 = limitation durable légère / probable (Q78 = Oui et Q80 = Non ou Q80 = Oui modérément)
+
+-   Niveau 2 = limitation durable marquée (Q80 = Oui fortement)
+
+```{r}
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+
+data <- data %>%
+  mutate(
+    limitation_durable = case_when(
+      Q78_bin == 0 & Q80_ord == 0 ~ 0,  # pas de limitation durable
+      (Q78_bin == 1 & Q80_ord == 0) | Q80_ord == 1 ~ 1,  # limitation durable légère/probable
+      Q80_ord == 2 ~ 2,  # limitation durable marquée
+      TRUE ~ NA_real_
+    )
+  )
+
+```
+
+**Variable intermédiaire 2 : sévérité fonctionnelle spécifique**
+
+Cette variable synthétise les difficultés sur les six dimensions :
+
+-   Q84: problème de vue
+
+-   Q85: difficulté à entrendre
+
+-   Q86: difficultés à marcher ou à monter les escaliers
+
+-   Q87: diffcultés à se laver ou à s'abiller
+
+-   Q88: difficultés à se rappeler de certaines choses ou à se concentrer
+
+-   Q89: difficultés à communiquer
+
+Les seuils sont construits de manière simple et lisible :
+
+-   Niveau 0 : aucune difficulté
+
+-   Niveau 1 : difficultés légères uniquement
+
+-   Niveau 2 : difficultés modérées
+
+-   Niveau 3 : difficultés sévères, surtout si atteinte des AVQ personnelles ou cumul de limitations importantes
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+data <- data %>%
+  mutate(
+    # Nombre d'items avec difficulté légère
+    nb_lim_leg = rowSums(across(c(Q84_n, Q85_n, Q86_n, Q87_n, Q88_n, Q89_n), ~ .x == 1), na.rm = TRUE),
+    
+    # Nombre d'items avec difficulté modérée ou sévère
+    nb_lim_modsev = rowSums(across(c(Q84_n, Q85_n, Q86_n, Q87_n, Q88_n, Q89_n), ~ .x >= 2), na.rm = TRUE),
+    
+    # Nombre d'items "centraux" pour l'autonomie quotidienne
+    nb_lim_centrales_modsev = rowSums(across(c(Q86_n, Q87_n, Q88_n, Q89_n), ~ .x >= 2), na.rm = TRUE),
+    
+    # Estimation des niveaux
+    
+    severite_fonctionnelle = case_when(
+      
+      # Aucune difficulté sur les six dimensions
+      rowSums(across(c(Q84_n, Q85_n, Q86_n, Q87_n, Q88_n, Q89_n), ~ .x > 0), na.rm = TRUE) == 0 ~ 0,
+      
+      # Profil sévère :
+      # - difficulté importante pour se laver/s'habiller
+      # - ou incapacité totale à marcher / monter les escaliers
+      # - ou plusieurs limitations centrales importantes
+      Q87_n >= 2 |
+        Q86_n == 3 |
+        nb_lim_centrales_modsev >= 2 ~ 3,
+      
+      # Profil modéré :
+      # - au moins une limitation modérée/sévère
+      # - ou plusieurs limitations légères
+      nb_lim_modsev >= 1 |
+        nb_lim_leg >= 2 ~ 2,
+      
+      # Profil léger :
+      # - une seule limitation légère
+      nb_lim_leg >= 1 ~ 1,
+      
+      TRUE ~ NA_real_
+    )
+  )
+```
+
+### Construction de la variable harmonisée finale
+
+Cette variable combine les deux variables intermédiaires:
+
+1\. la limitation durable globale
+
+2\. la sévérité fonctionnelle spécifique
+
+L'objectif est d'obtenir un indicateur synthétique en 4 niveaux, utilisable pour rapprocher les données ISADF de la logique du BelRAI.
+
+Niveaux :
+
+0 = aucune limitation
+
+1 = limitation légère
+
+2 = limitation modérée
+
+3 = limitation sévère
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+data <- data %>%
+  mutate(
+    limitation_harmonisee = case_when(
+      
+      # Niveau sévère
+    
+      # - profil fonctionnel sévère
+      # - ou limitation durable forte + atteinte fonctionnelle au moins modérée
+      severite_fonctionnelle == 3 |
+        (limitation_durable == 2 & severite_fonctionnelle >= 2) ~ 3,
+      
+      
+      
+      # Niveau modéré
+      
+      # - limitation durable forte (Q80 = oui fortement)
+      # - ou profil fonctionnel modéré
+      limitation_durable == 2 |
+        severite_fonctionnelle == 2 ~ 2,
+      
+      
+     
+      # Niveau léger
+      
+      # - problème de santé de long terme
+      # - ou limitation modérée déclarée (Q80 = oui modérément)
+      # - ou difficultés fonctionnelles légères
+      Q78_bin == 1 |
+        limitation_durable == 1 |
+        severite_fonctionnelle == 1 ~ 1,
+      
+      
+     
+      # Niveau sans limitation
+     
+      Q78_bin == 0 &
+        limitation_durable == 0 &
+        severite_fonctionnelle == 0 ~ 0,
+      
+      TRUE ~ NA_real_
+    ),
+    
+    limitation_harmonisee_cat = factor(
+      limitation_harmonisee,
+      levels = c(0, 1, 2, 3),
+      labels = c("Aucune", "Légère", "Modérée", "Sévère"),
+      exclude = NULL
+    )
+  )
+```
+
+### Analyse des NA
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+
+# NA sur l'outcome
+
+data %>%
+  summarise(
+    n = n(),
+    n_na = sum(is.na(limitation_harmonisee)),
+    pct_na = mean(is.na(limitation_harmonisee)) * 100
+  )
+
+# NA selon l'age
+
+data %>%
+  group_by(age_cat) %>%
+  summarise(
+    pct_na = mean(is.na(limitation_harmonisee)) * 100
+  )
+
+
+```
+
+Au total 6,4% de NA (ok), avec une proportion plus élevée chez kes 12-24 ans (12,7%)
+
+## Résultats: distribution des limitations fonctionnelles dans la population wallonne
+
+### Distribution globale et pondérée des niveaux de limitation
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+
+library(dplyr)
+library(gt)
+
+# Distribution non pondérée
+
+tab_unw <- data %>%
+  filter(!is.na(limitation_harmonisee_cat)) %>%
+  count(limitation_harmonisee_cat) %>%
+  mutate(
+    prop_unw = n / sum(n)
+  )
+
+# Distribution pondérée
+
+tab_w <- data %>%
+  filter(!is.na(limitation_harmonisee_cat)) %>%
+  group_by(limitation_harmonisee_cat) %>%
+  summarise(
+    w = sum(new_weights_after_calibration),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    prop_w = w / sum(w)
+  )
+
+
+# Fusion
+
+tab_final <- tab_unw %>%
+  left_join(tab_w, by = "limitation_harmonisee_cat")
+
+# output
+
+tab_final %>%
+  gt() %>%
+  fmt_percent(
+    columns = c(prop_unw, prop_w),
+    decimals = 1
+  ) %>%
+  fmt_number(
+    columns = c(n, w),
+    decimals = 0
+  ) %>%
+  cols_label(
+    limitation_harmonisee_cat = "Niveau de limitation",
+    n = "Effectif",
+    prop_unw = "Proportion (%)",
+    w = "Population pondérée",
+    prop_w = "Proportion pondérée (%)"
+  ) %>%
+  tab_header(
+    title = "Distribution des limitations fonctionnelles",
+    subtitle = "Comparaison non pondérée et pondérée"
+  )
+
+
+```
+
+### Distribution selon l'age des niveaux de limitation
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+
+library(dplyr)
+library(ggplot2)
+library(gt)
+library(scales)
+
+theme_clean <- theme_minimal(base_size = 13) +
+  theme(
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    plot.title = element_text(face = "bold"),
+    axis.title.x = element_text(margin = margin(t = 8)),
+    axis.title.y = element_text(margin = margin(r = 8))
+  )
+
+tab_age <- data %>%
+  filter(!is.na(limitation_harmonisee_cat), !is.na(age_cat)) %>%
+  group_by(age_cat, limitation_harmonisee_cat) %>%
+  summarise(
+    w = sum(new_weights_after_calibration, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  group_by(age_cat) %>%
+  mutate(
+    prop = w / sum(w)
+  ) %>%
+  ungroup()
+
+tab_age %>%
+  gt(groupname_col = "age_cat") %>%
+  fmt_number(columns = w, decimals = 0) %>%
+  fmt_percent(columns = prop, decimals = 1) %>%
+  cols_label(
+    limitation_harmonisee_cat = "Niveau de limitation",
+    w = "Population pondérée",
+    prop = "Proportion"
+  ) %>%
+  tab_header(
+    title = "Distribution des limitations selon l'âge"
+  )
+
+tab_age %>%
+  ggplot(aes(x = age_cat, y = prop, fill = limitation_harmonisee_cat)) +
+  geom_col() +
+  scale_y_continuous(labels = percent) +
+  labs(
+    title = "Distribution des limitations selon l'âge",
+    x = "Classe d'âge",
+    y = "Proportion",
+    fill = "Limitation"
+  ) +
+  theme_clean
+```
+
+### Distribution selon age x sexe des niveaux de limitation
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+tab_age_sex <- data %>%
+  filter(
+    !is.na(limitation_harmonisee_cat),
+    !is.na(age_cat),
+    !is.na(sex)
+  ) %>%
+  group_by(age_cat, sex, limitation_harmonisee_cat) %>%
+  summarise(
+    w = sum(new_weights_after_calibration, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  group_by(age_cat, sex) %>%
+  mutate(
+    prop = w / sum(w)
+  ) %>%
+  ungroup()
+
+tab_age_sex %>%
+  gt(groupname_col = "age_cat") %>%
+  fmt_number(columns = w, decimals = 0) %>%
+  fmt_percent(columns = prop, decimals = 1) %>%
+  cols_label(
+    sex = "Sexe",
+    limitation_harmonisee_cat = "Niveau de limitation",
+    w = "Population pondérée",
+    prop = "Proportion"
+  ) %>%
+  tab_header(
+    title = "Distribution des limitations selon l'âge et le sexe"
+  )
+
+library(ggplot2)
+library(scales)
+
+tab_age_sex %>%
+  ggplot(aes(x = age_cat, y = prop, fill = limitation_harmonisee_cat)) +
+  geom_col() +
+  facet_wrap(~ sex) +
+  scale_y_continuous(labels = percent) +
+  labs(
+    title = "Distribution des limitations selon l'âge, par sexe",
+    x = "Classe d'âge",
+    y = "Proportion",
+    fill = "Limitation"
+  ) +
+  theme_clean
+
+```
+
+### Distribution selon l'age x sexe x vivant seul.e des niveaux de limitation
+
+```{r}
+
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+# créer variable "vivre seul"
+
+data <- data %>%
+  mutate(
+    vit_seul = case_when(
+      situation_vie == "Seul.e" ~ "Oui",
+      situation_vie %in% c(
+        "Seul.e avec enfant",
+        "couple avec enfant",
+        "Couple sans enfant",
+        "avec parents",
+        "avec amis",
+        "autre"
+      ) ~ "Non",
+      TRUE ~ NA_character_
+    ),
+    
+    vit_seul = factor(
+      vit_seul,
+      levels = c("Non", "Oui")
+    )
+  )
+
+# résultats 
+
+tab_age_sex_seul <- data %>%
+  filter(
+    !is.na(limitation_harmonisee_cat),
+    !is.na(age_cat),
+    !is.na(sex),
+    !is.na(vit_seul)
+  ) %>%
+  group_by(age_cat, sex, vit_seul, limitation_harmonisee_cat) %>%
+  summarise(
+    w = sum(new_weights_after_calibration, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  group_by(age_cat, sex, vit_seul) %>%
+  mutate(
+    prop = w / sum(w)
+  ) %>%
+  ungroup()
+
+tab_age_sex_seul %>%
+  gt(groupname_col = "age_cat") %>%
+  fmt_number(columns = w, decimals = 0) %>%
+  fmt_percent(columns = prop, decimals = 1) %>%
+  cols_label(
+    sex = "Sexe",
+    vit_seul = "Vit seul",
+    limitation_harmonisee_cat = "Niveau de limitation",
+    w = "Population pondérée",
+    prop = "Proportion"
+  ) %>%
+  tab_header(
+    title = "Distribution des limitations selon l'âge, le sexe et le fait de vivre seul"
+  )
+
+tab_age_sex_seul %>%
+  ggplot(aes(x = age_cat, y = prop, fill = limitation_harmonisee_cat)) +
+  geom_col() +
+  facet_grid(sex ~ vit_seul) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    title = "Distribution des limitations selon l'âge, le sexe et le fait de vivre seul",
+    x = "Classe d'âge",
+    y = "Proportion",
+    fill = "Limitation"
+  ) +
+  theme_clean
+
+
+```
+
+### Distribution territoriale des limitations sévères
+
+Il faut faire attention car les données ISADF ne sont réellement représentatives qu'un niveau des 51 clusters de communes. Il est donc préférable d'estimer les chiffres au niveau de chaque cluster de communes, puis d'attribuer à chaque commune la valeur de sont cluster !!
+
+#### Prévalence des limitations sévères - tous ages confondus
+
+```{r}
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+library(sf)
+library(dplyr)
+library(stringr)
+library(leaflet)
+library(scales)
+
+
+# shapefile de base
+
+communes_raw <- st_read("//nas03/Coffrefort/117 PSM ISADF/Garantie_Autonomie/shape_com/CNIS5_2024_modifie.shp")
+
+
+# Construire une couche communale avec CNIS5_2024
+
+communes <- communes_raw %>%
+  mutate(
+    CNIS5_2024 = as.character(CNIS5_2024),
+    T_MUN_FR = str_squish(T_MUN_FR)
+  ) %>%
+  group_by(CNIS5_2024, T_MUN_FR) %>%
+  summarise(.groups = "drop")
+
+
+# Fusion de Bastogne et Bertogne s/n
+
+codes_a_fusionner <- c("82003", "82005")
+
+if (all(codes_a_fusionner %in% communes$CNIS5_2024)) {
+  
+  a_fusionner <- communes %>%
+    filter(CNIS5_2024 %in% codes_a_fusionner)
+  
+  fusion <- a_fusionner %>%
+    summarise() %>%
+    mutate(
+      CNIS5_2024 = "82039",
+      T_MUN_FR = "Bastogne"
+    )
+  
+  communes_restantes <- communes %>%
+    filter(!CNIS5_2024 %in% codes_a_fusionner)
+  
+  communes_modifiees <- bind_rows(communes_restantes, fusion)
+  
+} else {
+  
+  communes_modifiees <- communes
+  
+}
+
+
+# Codes NIS des communes wallonnes
+
+nis_wallonie <- c(
+  "25005","25014","25015","25018","25023","25031","25037","25043","25044","25048",
+  "25050","25068","25072","25084","25091","25105","25107","25110","25112","25117",
+  "25118","25119","25120","25121","25122","25123","25124","51004","51008","51009",
+  "51012","51014","51017","51019","51065","51067","51068","51069","52010","52011",
+  "52012","52015","52018","52021","52022","52025","52048","52055","52074","52075",
+  "53014","53020","53028","53039","53044","53046","53053","53065","53068","53070",
+  "53082","53083","53084","55004","55035","55040","55050","55085","55086","56001",
+  "56005","56016","56022","56029","56044","56049","56051","56078","56086","56088",
+  "57003","57018","57027","57062","57064","57072","57081","57093","57094","57095",
+  "57096","57097","58001","58002","58003","58004","61003","61010","61012","61019",
+  "61024","61028","61031","61039","61041","61043","61048","61063","61068","61072",
+  "61079","61080","61081","62003","62006","62009","62011","62015","62022","62026",
+  "62027","62032","62038","62051","62060","62063","62079","62093","62096","62099",
+  "62100","62108","62118","62119","62120","62121","62122","63003","63004","63020",
+  "63035","63038","63045","63046","63049","63057","63058","63072","63073","63075",
+  "63076","63079","63080","63084","63086","63088","63089","64008","64015","64021",
+  "64023","64025","64029","64034","64047","64056","64063","64065","64074","64075",
+  "64076","81001","81003","81004","81013","81015","82009","82014","82032","82036",
+  "82037","82038","82039","83012","83013","83028","83031","83034","83040","83044",
+  "83049","83055","84009","84010","84016","84029","84033","84035","84043","84050",
+  "84059","84068","84075","84077","85007","85009","85011","85024","85026","85034",
+  "85039","85045","85046","85047","91005","91013","91015","91030","91034","91054",
+  "91059","91064","91072","91103","91114","91120","91141","91142","91143","92003",
+  "92006","92035","92045","92048","92054","92087","92094","92097","92101","92114",
+  "92137","92138","92140","92141","92142","93010","93014","93018","93022","93056",
+  "93088","93090"
+)
+
+
+# Garder les communes wallonnes
+
+wallonie <- communes_modifiees %>%
+  mutate(CNIS5_2024 = as.character(CNIS5_2024)) %>%
+  filter(CNIS5_2024 %in% nis_wallonie)
+
+
+# Ajouter le code de province
+
+wallonie <- wallonie %>%
+  mutate(
+    province_nom = case_when(
+      str_starts(CNIS5_2024, "25") ~ "Brabant wallon",
+      str_starts(CNIS5_2024, "51") ~ "Hainaut",
+      str_starts(CNIS5_2024, "52") ~ "Hainaut",
+      str_starts(CNIS5_2024, "53") ~ "Hainaut",
+      str_starts(CNIS5_2024, "55") ~ "Hainaut",
+      str_starts(CNIS5_2024, "56") ~ "Hainaut",
+      str_starts(CNIS5_2024, "57") ~ "Hainaut",
+      str_starts(CNIS5_2024, "58") ~ "Hainaut",
+      str_starts(CNIS5_2024, "61") ~ "Liège",
+      str_starts(CNIS5_2024, "62") ~ "Liège",
+      str_starts(CNIS5_2024, "63") ~ "Liège",
+      str_starts(CNIS5_2024, "64") ~ "Liège",
+      str_starts(CNIS5_2024, "81") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "82") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "83") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "84") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "85") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "91") ~ "Namur",
+      str_starts(CNIS5_2024, "92") ~ "Namur",
+      str_starts(CNIS5_2024, "93") ~ "Namur",
+      TRUE ~ NA_character_
+    )
+  )
+
+provinces_wallonie <- wallonie %>%
+  group_by(province_nom) %>%
+  summarise(.groups = "drop")
+
+
+# Données ISADF :
+# - harmoniser Bastogne/Bertogne
+# - variable binaire pour limitations sévères
+
+data <- data %>%
+  mutate(
+    CD_REFNIS = as.character(CD_REFNIS),
+    CD_REFNIS = case_when(
+      CD_REFNIS %in% c("82003", "82005") ~ "82039",
+      TRUE ~ CD_REFNIS
+    ),
+    cluster_51 = str_pad(as.character(cluster_51), width = 2, side = "left", pad = "0"),
+    severe = case_when(
+      limitation_harmonisee_cat == "Sévère" ~ 1,
+      limitation_harmonisee_cat %in% c("Aucune", "Légère", "Modérée") ~ 0,
+      TRUE ~ NA_real_
+    )
+  )
+
+
+# Prévalence pondérée par cluster
+
+prev_severe_cluster <- data %>%
+  filter(!is.na(severe), !is.na(cluster_51)) %>%
+  group_by(cluster_51) %>%
+  summarise(
+    prev_severe = weighted.mean(severe, new_weights_after_calibration, na.rm = TRUE),
+    n = n(),
+    .groups = "drop"
+  )
+
+
+# Table de correspondance commune x cluster
+
+commune_cluster <- data %>%
+  filter(!is.na(CD_REFNIS), !is.na(cluster_51)) %>%
+  distinct(CD_REFNIS, cluster_51) %>%
+  rename(CNIS5_2024 = CD_REFNIS)
+
+
+# Chaque commune reçoit la valeur de son cluste
+
+wallonie <- wallonie %>%
+  left_join(commune_cluster, by = "CNIS5_2024") %>%
+  left_join(prev_severe_cluster, by = "cluster_51")
+
+wallonie <- wallonie %>%
+  mutate(
+    prev_severe_plot = prev_severe
+  )
+
+# Carto intéractive
+
+wallonie_wgs84 <- st_transform(wallonie, crs = 4326)
+provinces_wallonie_wgs84 <- st_transform(provinces_wallonie, crs = 4326)
+
+pal_severe <- colorNumeric(
+  palette = "YlOrRd",
+  domain = wallonie_wgs84$prev_severe_plot,
+  na.color = "lightgrey"
+)
+
+leaflet(data = wallonie_wgs84) %>%
+  addProviderTiles("CartoDB.Positron") %>%
+  addPolygons(
+    fillColor = ~pal_severe(prev_severe_plot),
+    weight = 0.5,
+    opacity = 1,
+    color = "white",
+    dashArray = "3",
+    fillOpacity = 0.8,
+    highlightOptions = highlightOptions(
+      weight = 2,
+      color = "#666",
+      fillOpacity = 0.9,
+      bringToFront = TRUE
+    ),
+    label = ~paste0(
+      T_MUN_FR,
+      " — Cluster ", cluster_51,
+      " — Prévalence sévère : ",
+      ifelse(is.na(prev_severe_plot), "NA", percent(prev_severe_plot, accuracy = 0.1)),
+      " — n cluster = ",
+      ifelse(is.na(n), "NA", n)
+    ),
+    labelOptions = labelOptions(direction = "auto")
+  ) %>%
+  addPolylines(
+    data = provinces_wallonie_wgs84,
+    color = "black",
+    weight = 2,
+    opacity = 1,
+    fill = FALSE
+  ) %>%
+  addLegend(
+    pal = pal_severe,
+    values = wallonie_wgs84$prev_severe_plot,
+    title = "Limitations sévères (%)",
+    opacity = 1,
+    labFormat = labelFormat(
+      transform = function(x) 100 * x,
+      digits = 1,
+      suffix = "%"
+    )
+  )
+```
+
+#### Prévalence des limitations sévères pour les 65 ans et plus uniquement
+
+```{r}
+#| echo: true
+#| code-fold: false
+#| message: false
+#| warning: false
+
+library(sf)
+library(dplyr)
+library(stringr)
+library(leaflet)
+library(scales)
+
+
+#  shapefile de base
+
+communes_raw <- st_read("//nas03/Coffrefort/117 PSM ISADF/Garantie_Autonomie/shape_com/CNIS5_2024_modifie.shp")
+
+# Construire une couche communale avec CNIS5_2024
+
+communes <- communes_raw %>%
+  mutate(
+    CNIS5_2024 = as.character(CNIS5_2024),
+    T_MUN_FR = str_squish(T_MUN_FR)
+  ) %>%
+  group_by(CNIS5_2024, T_MUN_FR) %>%
+  summarise(.groups = "drop")
+
+
+# Fusion de Bastogne et Bertogne s/n
+
+codes_a_fusionner <- c("82003", "82005")
+
+if (all(codes_a_fusionner %in% communes$CNIS5_2024)) {
+  
+  a_fusionner <- communes %>%
+    filter(CNIS5_2024 %in% codes_a_fusionner)
+  
+  fusion <- a_fusionner %>%
+    summarise() %>%
+    mutate(
+      CNIS5_2024 = "82039",
+      T_MUN_FR = "Bastogne"
+    )
+  
+  communes_restantes <- communes %>%
+    filter(!CNIS5_2024 %in% codes_a_fusionner)
+  
+  communes_modifiees <- bind_rows(communes_restantes, fusion)
+  
+} else {
+  
+  communes_modifiees <- communes
+  
+}
+
+
+# Codes NIS des communes wallonnes
+
+nis_wallonie <- c(
+  "25005","25014","25015","25018","25023","25031","25037","25043","25044","25048",
+  "25050","25068","25072","25084","25091","25105","25107","25110","25112","25117",
+  "25118","25119","25120","25121","25122","25123","25124","51004","51008","51009",
+  "51012","51014","51017","51019","51065","51067","51068","51069","52010","52011",
+  "52012","52015","52018","52021","52022","52025","52048","52055","52074","52075",
+  "53014","53020","53028","53039","53044","53046","53053","53065","53068","53070",
+  "53082","53083","53084","55004","55035","55040","55050","55085","55086","56001",
+  "56005","56016","56022","56029","56044","56049","56051","56078","56086","56088",
+  "57003","57018","57027","57062","57064","57072","57081","57093","57094","57095",
+  "57096","57097","58001","58002","58003","58004","61003","61010","61012","61019",
+  "61024","61028","61031","61039","61041","61043","61048","61063","61068","61072",
+  "61079","61080","61081","62003","62006","62009","62011","62015","62022","62026",
+  "62027","62032","62038","62051","62060","62063","62079","62093","62096","62099",
+  "62100","62108","62118","62119","62120","62121","62122","63003","63004","63020",
+  "63035","63038","63045","63046","63049","63057","63058","63072","63073","63075",
+  "63076","63079","63080","63084","63086","63088","63089","64008","64015","64021",
+  "64023","64025","64029","64034","64047","64056","64063","64065","64074","64075",
+  "64076","81001","81003","81004","81013","81015","82009","82014","82032","82036",
+  "82037","82038","82039","83012","83013","83028","83031","83034","83040","83044",
+  "83049","83055","84009","84010","84016","84029","84033","84035","84043","84050",
+  "84059","84068","84075","84077","85007","85009","85011","85024","85026","85034",
+  "85039","85045","85046","85047","91005","91013","91015","91030","91034","91054",
+  "91059","91064","91072","91103","91114","91120","91141","91142","91143","92003",
+  "92006","92035","92045","92048","92054","92087","92094","92097","92101","92114",
+  "92137","92138","92140","92141","92142","93010","93014","93018","93022","93056",
+  "93088","93090"
+)
+
+# Garder les communes wallonnes
+
+wallonie <- communes_modifiees %>%
+  mutate(CNIS5_2024 = as.character(CNIS5_2024)) %>%
+  filter(CNIS5_2024 %in% nis_wallonie)
+
+
+# Ajouter le code de province
+
+wallonie <- wallonie %>%
+  mutate(
+    province_nom = case_when(
+      str_starts(CNIS5_2024, "25") ~ "Brabant wallon",
+      str_starts(CNIS5_2024, "51") ~ "Hainaut",
+      str_starts(CNIS5_2024, "52") ~ "Hainaut",
+      str_starts(CNIS5_2024, "53") ~ "Hainaut",
+      str_starts(CNIS5_2024, "55") ~ "Hainaut",
+      str_starts(CNIS5_2024, "56") ~ "Hainaut",
+      str_starts(CNIS5_2024, "57") ~ "Hainaut",
+      str_starts(CNIS5_2024, "58") ~ "Hainaut",
+      str_starts(CNIS5_2024, "61") ~ "Liège",
+      str_starts(CNIS5_2024, "62") ~ "Liège",
+      str_starts(CNIS5_2024, "63") ~ "Liège",
+      str_starts(CNIS5_2024, "64") ~ "Liège",
+      str_starts(CNIS5_2024, "81") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "82") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "83") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "84") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "85") ~ "Luxembourg",
+      str_starts(CNIS5_2024, "91") ~ "Namur",
+      str_starts(CNIS5_2024, "92") ~ "Namur",
+      str_starts(CNIS5_2024, "93") ~ "Namur",
+      TRUE ~ NA_character_
+    )
+  )
+
+provinces_wallonie <- wallonie %>%
+  group_by(province_nom) %>%
+  summarise(.groups = "drop")
+
+# Données ISADF :
+# - harmoniser Bastogne/Bertogne
+# - garder uniquement les 65 ans et +
+# - variable binaire pour limitations sévères
+
+data_65p <- data %>%
+  mutate(
+    CD_REFNIS = as.character(CD_REFNIS),
+    CD_REFNIS = case_when(
+      CD_REFNIS %in% c("82003", "82005") ~ "82039",
+      TRUE ~ CD_REFNIS
+    ),
+    cluster_51 = str_pad(as.character(cluster_51), width = 2, side = "left", pad = "0")
+  ) %>%
+  filter(age_cat == "65-90") %>%
+  mutate(
+    severe = case_when(
+      limitation_harmonisee_cat == "Sévère" ~ 1,
+      limitation_harmonisee_cat %in% c("Aucune", "Légère", "Modérée") ~ 0,
+      TRUE ~ NA_real_
+    )
+  )
+
+
+# Prévalence pondérée par cluster chez les 65+
+
+prev_severe_cluster_65p <- data_65p %>%
+  filter(!is.na(severe), !is.na(cluster_51)) %>%
+  group_by(cluster_51) %>%
+  summarise(
+    prev_severe_65p = weighted.mean(severe, new_weights_after_calibration, na.rm = TRUE),
+    n_65p = n(),
+    .groups = "drop"
+  )
+
+# Table de correspondance commune x cluster
+
+commune_cluster_65p <- data_65p %>%
+  filter(!is.na(CD_REFNIS), !is.na(cluster_51)) %>%
+  distinct(CD_REFNIS, cluster_51) %>%
+  rename(CNIS5_2024 = CD_REFNIS)
+
+# Chaque commune reçoit la valeur de son cluster
+
+wallonie_65p <- wallonie %>%
+  left_join(commune_cluster_65p, by = "CNIS5_2024") %>%
+  left_join(prev_severe_cluster_65p, by = "cluster_51")
+
+wallonie_65p <- wallonie_65p %>%
+  mutate(
+    prev_severe_plot = prev_severe_65p
+  )
+
+# Carto intéractive 65+
+
+wallonie_65p_wgs84 <- st_transform(wallonie_65p, crs = 4326)
+provinces_wallonie_wgs84 <- st_transform(provinces_wallonie, crs = 4326)
+
+pal_severe_65p <- colorNumeric(
+  palette = "YlOrRd",
+  domain = wallonie_65p_wgs84$prev_severe_plot,
+  na.color = "lightgrey"
+)
+
+leaflet(data = wallonie_65p_wgs84) %>%
+  addProviderTiles("CartoDB.Positron") %>%
+  addPolygons(
+    fillColor = ~pal_severe_65p(prev_severe_plot),
+    weight = 0.5,
+    opacity = 1,
+    color = "white",
+    dashArray = "3",
+    fillOpacity = 0.8,
+    highlightOptions = highlightOptions(
+      weight = 2,
+      color = "#666",
+      fillOpacity = 0.9,
+      bringToFront = TRUE
+    ),
+    label = ~paste0(
+      T_MUN_FR,
+      " — Cluster ", cluster_51,
+      " — Prévalence sévère (65+) : ",
+      ifelse(is.na(prev_severe_plot), "NA", percent(prev_severe_plot, accuracy = 0.1)),
+      " — n cluster 65+ = ",
+      ifelse(is.na(n_65p), "NA", n_65p)
+    ),
+    labelOptions = labelOptions(direction = "auto")
+  ) %>%
+  addPolylines(
+    data = provinces_wallonie_wgs84,
+    color = "black",
+    weight = 2,
+    opacity = 1,
+    fill = FALSE
+  ) %>%
+  addLegend(
+    pal = pal_severe_65p,
+    values = wallonie_65p_wgs84$prev_severe_plot,
+    title = "Limitations sévères chez les 65+ (%)",
+    opacity = 1,
+    labFormat = labelFormat(
+      transform = function(x) 100 * x,
+      digits = 1,
+      suffix = "%"
+    )
+  )
+```
